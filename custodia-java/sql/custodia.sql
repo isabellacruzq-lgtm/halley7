@@ -1,3 +1,4 @@
+USE halley7;
 CREATE TABLE IF NOT EXISTS c5_evidencia (
  id VARCHAR(36) PRIMARY KEY, original_id VARCHAR(36) NULL,
  contenido LONGBLOB NOT NULL, sha CHAR(64) NOT NULL,
