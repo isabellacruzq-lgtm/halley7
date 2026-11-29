@@ -11,3 +11,4 @@ java/target/
 
 # Informes generados
 informes/
+/haskell/salida.json
