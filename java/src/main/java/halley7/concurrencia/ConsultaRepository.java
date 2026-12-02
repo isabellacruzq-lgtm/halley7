@@ -21,6 +21,9 @@ public final class ConsultaRepository {
         "id_consulta, id_investigador, pregunta_json, estado, numero_version, respuesta_json, "
       + "mensaje_error, alertas_activas, fecha_solicitud, fecha_fin";
 
+    private static final int CODIGO_DEADLOCK = 1213;
+    private static final int INTENTOS_DEADLOCK = 5;
+
     private final Conexiones conexiones;
 
     public ConsultaRepository(Conexiones conexiones) {
@@ -29,6 +32,28 @@ public final class ConsultaRepository {
 
     /** Guarda la versión si no existía. Si existe con otro contenido, falla (nunca se reescribe). */
     public void registrarVersion(VersionEvidencia v) throws SQLException {
+        // Varios hilos pueden registrar la MISMA versión a la vez. MySQL 8 a veces resuelve ese choque
+        // abortando a uno con "Deadlock found" (error 1213). No es un fallo real: se reintenta y listo.
+        for (int intento = 1; ; intento++) {
+            try {
+                registrarUnaVez(v);
+                return;
+            } catch (SQLException e) {
+                boolean deadlock = e.getErrorCode() == CODIGO_DEADLOCK || "40001".equals(e.getSQLState());
+                if (!deadlock || intento >= INTENTOS_DEADLOCK) {
+                    throw e;
+                }
+                try {
+                    Thread.sleep(20L * intento);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
+        }
+    }
+
+    private void registrarUnaVez(VersionEvidencia v) throws SQLException {
         try (Connection c = conexiones.abrir()) {
             try (PreparedStatement ps = c.prepareStatement(
                     "SELECT hash_sha256 FROM c4_version_evidencia WHERE numero_version = ?")) {
