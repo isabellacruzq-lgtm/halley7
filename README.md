@@ -3,7 +3,7 @@
 **Proyecto final de Paradigmas del Lenguaje · 2026-03**  
 Universidad Autónoma de Manizales  
 Docente: John Harold Morales Velez  
-Integrantes: Isabella Cruz Quintero - Ethan Jocobo Lopez M.
+Integrantes: Isabella Cruz Quintero - Ethan Jacobo Lopez M.
 
 ## 1. Descripción
 
