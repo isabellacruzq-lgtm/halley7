@@ -30,6 +30,20 @@ public final class InvestigadorRepository {
         }
     }
 
+    /** Devuelve el investigador con ese nombre; si no existe, lo crea. Así no se repite en cada arranque. */
+    public Investigador buscarOCrear(String nombre, String agencia) throws SQLException {
+        String sql = "SELECT id_investigador FROM investigador WHERE nombre = ? ORDER BY id_investigador LIMIT 1";
+        try (Connection c = conexiones.abrir(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setString(1, nombre);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return new Investigador(rs.getInt(1), nombre);
+                }
+            }
+        }
+        return crear(nombre, agencia);
+    }
+
     public Optional<Investigador> buscar(int id) throws SQLException {
         String sql = "SELECT id_investigador, nombre FROM investigador WHERE id_investigador = ?";
         try (Connection c = conexiones.abrir(); PreparedStatement ps = c.prepareStatement(sql)) {

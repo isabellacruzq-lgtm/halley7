@@ -36,13 +36,23 @@ public final class GestorEvidencia {
     static final String NOMBRE_ARCHIVO = "salida.json";
 
     private final Path carpeta;
+    private final int numeroInicial; // número de la primera versión cuando la carpeta está vacía
     private final ConcurrentSkipListMap<Integer, VersionEvidencia> versiones = new ConcurrentSkipListMap<>();
     private final List<Consumer<VersionEvidencia>> oyentes = new CopyOnWriteArrayList<>();
     private volatile VersionEvidencia actual;
 
-    /** Abre la carpeta de versiones y recupera las que ya existían en disco. */
+    /** Abre la carpeta de versiones y recupera las que ya existían en disco. La primera versión será la 1. */
     public GestorEvidencia(Path carpeta) throws IOException {
+        this(carpeta, 1);
+    }
+
+    /**
+     * Igual que el anterior, pero si la carpeta está vacía la primera versión será "numeroInicial".
+     * Sirve cuando la base de datos ya tiene versiones anteriores y no se quiere repetir sus números.
+     */
+    public GestorEvidencia(Path carpeta, int numeroInicial) throws IOException {
         this.carpeta = carpeta;
+        this.numeroInicial = numeroInicial;
         Files.createDirectories(carpeta);
         List<Path> carpetas;
         try (Stream<Path> s = Files.list(carpeta)) {
@@ -77,7 +87,7 @@ public final class GestorEvidencia {
             if (ultima != null && ultima.hashSha256().equals(hash)) {
                 return ultima;
             }
-            int numero = (ultima == null) ? 1 : ultima.numero() + 1;
+            int numero = (ultima == null) ? numeroInicial : ultima.numero() + 1;
             Path destinoCarpeta = carpeta.resolve("v" + numero);
             Files.createDirectories(destinoCarpeta);
             Path destino = destinoCarpeta.resolve(NOMBRE_ARCHIVO);

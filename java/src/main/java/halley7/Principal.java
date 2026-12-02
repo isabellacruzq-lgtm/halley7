@@ -1,0 +1,304 @@
+package halley7;
+
+import halley7.concurrencia.ActualizadorEvidencia;
+import halley7.concurrencia.Alerta;
+import halley7.concurrencia.AlertaRepository;
+import halley7.concurrencia.Conexiones;
+import halley7.concurrencia.Consulta;
+import halley7.concurrencia.ConsultaException;
+import halley7.concurrencia.ConsultaRepository;
+import halley7.concurrencia.EjecutorHaskell;
+import halley7.concurrencia.GestorEvidencia;
+import halley7.concurrencia.Investigador;
+import halley7.concurrencia.InvestigadorRepository;
+import halley7.concurrencia.Json;
+import halley7.concurrencia.MotorProlog;
+import halley7.concurrencia.ServicioAlertas;
+import halley7.concurrencia.ServicioConsultas;
+import halley7.concurrencia.VersionEvidencia;
+import halley7.config.Configuracion;
+import halley7.db.ConexionBD;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Scanner;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Programa principal de Halley-7: menú de consola que arranca iniciar.bat.
+ *
+ * Java es el coordinador: al arrancar prepara todo y después, cuando se necesita,
+ * ejecuta Haskell (integra la evidencia) y Prolog (responde las preguntas).
+ *
+ *   1) comprueba config.properties y la conexión con MySQL
+ *   2) ejecuta Haskell para tener la evidencia (versión 1, 2, ...)
+ *   3) muestra el menú
+ *
+ * Qué NO hace todavía (falta integrarlo): recibir lecturas de Julia por HTTP (C3),
+ * la custodia (C5) y los informes (C6). Esos módulos viven en sus carpetas.
+ */
+public final class Principal {
+
+    private static final String AGENCIA_POR_DEFECTO = "Consola Halley-7";
+
+    private final Scanner teclado; // un solo lector del teclado para todo el programa
+    private final ServicioConsultas consultas;
+    private final ServicioAlertas alertas;
+    private final ActualizadorEvidencia actualizador;
+    private final GestorEvidencia gestor;
+    private final Investigador investigador;
+
+    private Principal(Scanner teclado, ServicioConsultas consultas, ServicioAlertas alertas,
+                      ActualizadorEvidencia actualizador, GestorEvidencia gestor, Investigador investigador) {
+        this.teclado = teclado;
+        this.consultas = consultas;
+        this.alertas = alertas;
+        this.actualizador = actualizador;
+        this.gestor = gestor;
+        this.investigador = investigador;
+    }
+
+    public static void main(String[] args) {
+        System.out.println("=== HALLEY-7 · Sistema forense de la estación ===");
+        try {
+            arrancar();
+        } catch (IllegalStateException | ConsultaException | SQLException | IOException e) {
+            System.err.println();
+            System.err.println("No se pudo iniciar: " + e.getMessage());
+            System.exit(1);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Prepara todo y entra al menú. Cualquier problema se explica con un mensaje claro. */
+    private static void arrancar() throws ConsultaException, SQLException, IOException, InterruptedException {
+        Configuracion config = Configuracion.cargar();
+
+        System.out.print("Comprobando MySQL... ");
+        Conexiones conexiones = ConexionBD::obtenerConexion;
+        comprobarBaseDeDatos();
+        System.out.println("bien.");
+
+        Path raiz = buscarRaiz();
+        Path datos = raiz.resolve("datos");
+        ConsultaRepository repoConsultas = new ConsultaRepository(conexiones);
+        // Si la carpeta de versiones está vacía pero la base ya tiene versiones, se sigue la numeración de la base.
+        GestorEvidencia gestor = new GestorEvidencia(raiz.resolve("evidencia-versiones"),
+            repoConsultas.ultimaVersionRegistrada() + 1);
+        EjecutorHaskell haskell = new EjecutorHaskell(config.obtener("haskell.comando", "runghc"),
+            raiz.resolve("haskell"), datos, Duration.ofSeconds(120));
+        ActualizadorEvidencia actualizador = new ActualizadorEvidencia(haskell, gestor);
+
+        System.out.print("Integrando la evidencia con Haskell... ");
+        ActualizadorEvidencia.Resultado inicial = actualizador.actualizar();
+        System.out.println("versión " + inicial.version().numero() + (inicial.esNueva() ? " (nueva)." : " (sin cambios)."));
+
+        MotorProlog prolog = new MotorProlog(config.obtener("prolog.comando", "swipl"),
+            raiz.resolve("prolog"), datos, Duration.ofSeconds(60), gestor);
+
+        try (ServicioConsultas consultas = new ServicioConsultas(gestor, prolog, repoConsultas, 4);
+             ServicioAlertas alertas = new ServicioAlertas(prolog, repoConsultas, new AlertaRepository(conexiones), 2)) {
+            alertas.escuchar(gestor); // evidencia nueva -> se reevalúan las consultas con alertas
+
+            Scanner teclado = new Scanner(System.in, StandardCharsets.UTF_8);
+            System.out.print("Tu nombre de investigador: ");
+            String quien = teclado.hasNextLine() ? teclado.nextLine().trim() : "";
+            if (quien.isEmpty()) {
+                quien = "Investigador";
+            }
+            Investigador inv = new InvestigadorRepository(conexiones).buscarOCrear(quien, AGENCIA_POR_DEFECTO);
+
+            new Principal(teclado, consultas, alertas, actualizador, gestor, inv).menu();
+        }
+    }
+
+    // ---------------------------------------------------------------- menú
+
+    private void menu() throws InterruptedException {
+        System.out.println("\nHola, " + investigador.nombre() + ".");
+        while (true) {
+            System.out.println("\n--- MENÚ ---");
+            System.out.println("1. Hacer una consulta");
+            System.out.println("2. Ver mis consultas anteriores");
+            System.out.println("3. Ver mis alertas");
+            System.out.println("4. Actualizar la evidencia (ejecuta Haskell)");
+            System.out.println("5. Ver el estado del sistema");
+            System.out.println("0. Salir");
+            String opcion = leer("Elige una opción: ");
+            if (opcion == null || opcion.equals("0")) {
+                System.out.println("Hasta luego.");
+                return;
+            }
+            try {
+                switch (opcion) {
+                    case "1" -> hacerConsulta();
+                    case "2" -> verConsultas();
+                    case "3" -> verAlertas();
+                    case "4" -> actualizarEvidencia();
+                    case "5" -> verEstado();
+                    default -> System.out.println("Opción no válida.");
+                }
+            } catch (SQLException | ConsultaException | RuntimeException | java.util.concurrent.ExecutionException
+                     | java.util.concurrent.TimeoutException e) {
+                // Un error en una opción no cierra el programa: se explica y vuelve al menú.
+                System.out.println("Algo salió mal: " + e.getMessage());
+            }
+        }
+    }
+
+    private void hacerConsulta() throws InterruptedException, java.util.concurrent.ExecutionException,
+            java.util.concurrent.TimeoutException {
+        System.out.println("\nTipos de consulta:");
+        System.out.println("  1. ¿Dónde estaba una persona a una hora?      (ubicación)");
+        System.out.println("  2. ¿Quién estaba en un módulo en un intervalo? (ocupantes)");
+        System.out.println("  3. Movimientos de una tarjeta en un intervalo  (tarjeta)");
+        System.out.println("  4. ¿Tenía permiso una persona en una puerta?   (autorización)");
+        System.out.println("  5. ¿Se podía ir de un módulo a otro a tiempo?  (recorrido)");
+        Map<String, Object> pregunta = new LinkedHashMap<>();
+        switch (leer("Elige el tipo: ")) {
+            case "1" -> {
+                pregunta.put("tipo", "ubicacion");
+                pregunta.put("persona", leer("Tarjeta de la persona (ej. IV-07): "));
+                pregunta.put("hora", leer("Hora UTC (ej. 2041-06-14T01:20:33Z): "));
+                String modulo = leer("Módulo a comprobar (Enter para no indicar): ");
+                if (!modulo.isEmpty()) pregunta.put("modulo", modulo);
+            }
+            case "2" -> {
+                pregunta.put("tipo", "ocupantes");
+                pregunta.put("modulo", leer("Módulo (ej. GEN): "));
+                pregunta.put("desde", leer("Desde, UTC (ej. 2041-06-14T01:00:00Z): "));
+                pregunta.put("hasta", leer("Hasta, UTC (ej. 2041-06-14T02:00:00Z): "));
+            }
+            case "3" -> {
+                pregunta.put("tipo", "tarjeta");
+                pregunta.put("tarjeta", leer("Tarjeta (ej. IV-07): "));
+                pregunta.put("desde", leer("Desde, UTC (ej. 2041-06-14T00:00:00Z): "));
+                pregunta.put("hasta", leer("Hasta, UTC (ej. 2041-06-14T03:00:00Z): "));
+            }
+            case "4" -> {
+                pregunta.put("tipo", "autorizacion");
+                pregunta.put("persona", leer("Tarjeta de la persona (ej. IV-07): "));
+                pregunta.put("puerta", leer("Puerta (ej. P4): "));
+            }
+            case "5" -> {
+                pregunta.put("tipo", "recorrido");
+                pregunta.put("origen", leer("Módulo de origen (ej. DOR): "));
+                pregunta.put("destino", leer("Módulo de destino (ej. GEN): "));
+                try {
+                    pregunta.put("segundos", Integer.parseInt(leer("Segundos disponibles (ej. 600): ")));
+                } catch (NumberFormatException e) {
+                    System.out.println("Los segundos deben ser un número entero.");
+                    return;
+                }
+            }
+            default -> {
+                System.out.println("Opción no válida.");
+                return;
+            }
+        }
+        boolean conAlertas = leer("¿Avisarte si llega evidencia que cambie la respuesta? (s/n): ").toLowerCase().startsWith("s");
+
+        System.out.println("Consultando a Prolog...");
+        Consulta c = consultas.consultar(investigador, Json.escribir(pregunta), conAlertas).get(120, TimeUnit.SECONDS);
+        mostrar(c);
+    }
+
+    private void verConsultas() throws SQLException {
+        List<Consulta> lista = consultas.historial(investigador);
+        if (lista.isEmpty()) {
+            System.out.println("Todavía no has hecho consultas.");
+            return;
+        }
+        for (Consulta c : lista) {
+            mostrar(c);
+        }
+    }
+
+    private void verAlertas() throws SQLException {
+        List<Alerta> pendientes = alertas.alertasDe(investigador, true);
+        if (pendientes.isEmpty()) {
+            System.out.println("No tienes alertas pendientes.");
+            return;
+        }
+        for (Alerta a : pendientes) {
+            System.out.println("ALERTA #" + a.id() + " (consulta " + a.idConsulta() + ", versión "
+                + a.versionAnterior() + " -> " + a.versionNueva() + "): " + a.mensaje());
+            alertas.marcarEntregada(a.id());
+        }
+    }
+
+    private void actualizarEvidencia() throws ConsultaException {
+        System.out.println("Ejecutando Haskell...");
+        ActualizadorEvidencia.Resultado r = actualizador.actualizar();
+        if (r.esNueva()) {
+            System.out.println("Hay evidencia nueva: versión " + r.version().numero()
+                + ". Si pediste alertas, se están reevaluando (míralas en la opción 3).");
+        } else {
+            System.out.println("Sin cambios: sigue la versión " + r.version().numero() + ".");
+        }
+    }
+
+    private void verEstado() {
+        VersionEvidencia v = gestor.actual();
+        System.out.println("Versión de evidencia actual: " + v.numero() + " (" + gestor.todas().size() + " en total)");
+        System.out.println("Huella SHA-256: " + v.hashSha256());
+        System.out.println("Investigador: " + investigador.nombre());
+        System.out.println("Pendiente de integrar: recepción en vivo de Julia (C3), custodia (C5) e informes (C6).");
+    }
+
+    private static void mostrar(Consulta c) {
+        System.out.println("\nConsulta #" + c.id() + " · " + c.estado() + " · versión de evidencia " + c.numeroVersion());
+        System.out.println("  Pregunta:  " + c.pregunta());
+        if (c.respuesta() != null) {
+            System.out.println("  Respuesta: " + c.respuesta().estado().toUpperCase());
+            System.out.println("  Por qué:   " + c.respuesta().justificacion());
+            System.out.println("  Evidencia citada: " + c.respuesta().evidencia().size() + " registro(s)");
+        } else if (c.error() != null) {
+            System.out.println("  Error:     " + c.error());
+        }
+    }
+
+    // ------------------------------------------------------------- ayudas
+
+    /** Escribe una pregunta y devuelve lo que se teclea (null si se acabó la entrada). */
+    private String leer(String texto) {
+        System.out.print(texto);
+        return teclado.hasNextLine() ? teclado.nextLine().trim() : null;
+    }
+
+    /** Comprueba que hay conexión y que existen las tablas de C4; si no, dice qué falta. */
+    private static void comprobarBaseDeDatos() {
+        try (Connection c = ConexionBD.obtenerConexion(); Statement st = c.createStatement()) {
+            st.executeQuery("SELECT 1 FROM c4_consulta LIMIT 1").close();
+        } catch (SQLException e) {
+            String causa = e.getMessage();
+            if (causa != null && (causa.contains("doesn't exist") || causa.contains("Unknown database"))) {
+                throw new IllegalStateException("Falta preparar la base de datos. En MySQL Workbench ejecuta, en este orden, "
+                    + "db/database.sql y db/c4_concurrencia.sql. (" + causa + ")", e);
+            }
+            throw new IllegalStateException("No pude conectar con MySQL. ¿Está encendido, y son correctos el usuario y la "
+                + "clave de config/config.properties? (" + causa + ")", e);
+        }
+    }
+
+    /** La carpeta del proyecto: la que contiene haskell/ y prolog/ (sea java/ o la raíz el lugar de ejecución). */
+    private static Path buscarRaiz() {
+        for (String candidato : new String[] {".", ".."}) {
+            Path p = Path.of(candidato).toAbsolutePath().normalize();
+            if (Files.isDirectory(p.resolve("haskell")) && Files.isDirectory(p.resolve("prolog"))) {
+                return p;
+            }
+        }
+        throw new IllegalStateException("No encontré las carpetas haskell/ y prolog/. Ejecuta el programa con iniciar.bat.");
+    }
+}
