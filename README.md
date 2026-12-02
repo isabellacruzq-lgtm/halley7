@@ -16,7 +16,7 @@ Todo el sistema se arranca con un único archivo: **`iniciar.bat`** (doble clic,
 
 1. **MySQL Server** instalado y encendido (y MySQL Workbench para administrarlo).
 2. **Programas** (el script comprueba que estén y te dice cuál falta):
-   - Java 17 o superior y Maven (`mvn`)
+   - Java 17 o superior y Maven (`mvn`; no está en winget: descárgalo de https://maven.apache.org/download.cgi, descomprímelo y agrega su carpeta `bin` al PATH)
    - SWI-Prolog (`swipl`)
    - Haskell GHC (`runghc`)
 3. **Base de datos**: en MySQL Workbench ejecuta, en este orden, `db/database.sql` y `db/c4_concurrencia.sql`.

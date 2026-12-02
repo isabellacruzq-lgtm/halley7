@@ -25,7 +25,7 @@ echo === HALLEY-7: comprobando programas necesarios ===
 
 set "FALTA="
 call :comprobar java   "Java 17 o superior - winget install Microsoft.OpenJDK.21"
-call :comprobar mvn    "Maven - winget install Apache.Maven"
+call :comprobar mvn    "Maven - descargalo de https://maven.apache.org/download.cgi y agrega su carpeta bin al PATH"
 call :comprobar swipl  "SWI-Prolog - winget install SWI-Prolog.SWI-Prolog"
 call :comprobar runghc "Haskell GHC, incluye runghc - https://www.haskell.org/ghcup/"
 
