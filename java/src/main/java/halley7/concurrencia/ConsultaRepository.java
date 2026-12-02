@@ -80,6 +80,16 @@ public final class ConsultaRepository {
         }
     }
 
+    /** Número de la última versión registrada en la base (0 si todavía no hay ninguna). */
+    public int ultimaVersionRegistrada() throws SQLException {
+        try (Connection c = conexiones.abrir();
+             PreparedStatement ps = c.prepareStatement("SELECT COALESCE(MAX(numero_version), 0) FROM c4_version_evidencia");
+             ResultSet rs = ps.executeQuery()) {
+            rs.next();
+            return rs.getInt(1);
+        }
+    }
+
     /** Crea la consulta en estado PENDIENTE y devuelve su id. */
     public long crear(int idInvestigador, String pregunta, int numeroVersion, boolean alertas) throws SQLException {
         String sql = "INSERT INTO c4_consulta (id_investigador, pregunta_json, numero_version, alertas_activas) "
