@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -24,8 +25,15 @@ public final class EjecutorHaskell {
     private final Path carpetaHaskell;
     private final Path carpetaDatos;
     private final Duration tiempoMaximo;
+    private final Path archivoVivo; // lecturas en vivo (puede ser null o no existir todavía)
 
     public EjecutorHaskell(String comando, Path carpetaHaskell, Path carpetaDatos, Duration tiempoMaximo) {
+        this(comando, carpetaHaskell, carpetaDatos, tiempoMaximo, null);
+    }
+
+    /** Igual que el anterior, pero Haskell también lee las lecturas en vivo de "archivoVivo" (si existe). */
+    public EjecutorHaskell(String comando, Path carpetaHaskell, Path carpetaDatos, Duration tiempoMaximo, Path archivoVivo) {
+        this.archivoVivo = archivoVivo == null ? null : archivoVivo.toAbsolutePath().normalize();
         this.comando = comando;
         this.carpetaHaskell = carpetaHaskell.toAbsolutePath().normalize();
         this.carpetaDatos = carpetaDatos.toAbsolutePath().normalize();
@@ -41,10 +49,15 @@ public final class EjecutorHaskell {
         try {
             salida = Files.createTempFile("halley7-haskell-", ".json");
             mensajes = Files.createTempFile("halley7-haskell-", ".txt");
-            ProcessBuilder pb = new ProcessBuilder(List.of(
+            List<String> orden = new ArrayList<>(List.of(
                 comando, "-isrc", "app/Main.hs",
                 "--datos", carpetaDatos.toString(),
                 "--salida", salida.toString()));
+            if (archivoVivo != null) {
+                orden.add("--vivo");
+                orden.add(archivoVivo.toString());
+            }
+            ProcessBuilder pb = new ProcessBuilder(orden);
             pb.directory(carpetaHaskell.toFile());
             pb.redirectErrorStream(true);              // lo que Haskell escriba en pantalla va a un archivo
             pb.redirectOutput(mensajes.toFile());      // (no hay riesgo de bloqueo por buffer lleno)

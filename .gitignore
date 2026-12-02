@@ -15,3 +15,6 @@ informes/
 
 # Versiones de evidencia generadas por el sistema
 /evidencia-versiones/
+
+# Lecturas en vivo recibidas del simulador de Julia
+/evidencia-vivo/
