@@ -53,6 +53,10 @@ import java.util.concurrent.TimeUnit;
 public final class Principal {
 
     private static final String AGENCIA_POR_DEFECTO = "Consola Halley-7";
+    private static final String DIA_DEL_CASO = "2041-06-14";
+    // [fecha opcional] HH:MM[:SS] [Z opcional]; la fecha se separa de la hora con espacio o con T
+    private static final java.util.regex.Pattern FORMATO_HORA = java.util.regex.Pattern.compile(
+        "(?:(\\d{4}-\\d{2}-\\d{2})[ T])?(\\d{2}):(\\d{2})(?::(\\d{2}))?Z?");
 
     private final Scanner teclado; // un solo lector del teclado para todo el programa
     private final ServicioConsultas consultas;
@@ -193,21 +197,21 @@ public final class Principal {
             case "1" -> {
                 pregunta.put("tipo", "ubicacion");
                 pregunta.put("persona", leer("Tarjeta de la persona (ej. IV-07): "));
-                pregunta.put("hora", leer("Hora UTC (ej. 2041-06-14T01:20:33Z): "));
+                pregunta.put("hora", leerHora("Hora UTC (ej. 01:20:33): "));
                 String modulo = leer("Módulo a comprobar (Enter para no indicar): ");
                 if (!modulo.isEmpty()) pregunta.put("modulo", modulo);
             }
             case "2" -> {
                 pregunta.put("tipo", "ocupantes");
                 pregunta.put("modulo", leer("Módulo (ej. GEN): "));
-                pregunta.put("desde", leer("Desde, UTC (ej. 2041-06-14T01:00:00Z): "));
-                pregunta.put("hasta", leer("Hasta, UTC (ej. 2041-06-14T02:00:00Z): "));
+                pregunta.put("desde", leerHora("Desde, UTC (ej. 01:00): "));
+                pregunta.put("hasta", leerHora("Hasta, UTC (ej. 02:00): "));
             }
             case "3" -> {
                 pregunta.put("tipo", "tarjeta");
                 pregunta.put("tarjeta", leer("Tarjeta (ej. IV-07): "));
-                pregunta.put("desde", leer("Desde, UTC (ej. 2041-06-14T00:00:00Z): "));
-                pregunta.put("hasta", leer("Hasta, UTC (ej. 2041-06-14T03:00:00Z): "));
+                pregunta.put("desde", leerHora("Desde, UTC (ej. 00:00): "));
+                pregunta.put("hasta", leerHora("Hasta, UTC (ej. 03:00): "));
             }
             case "4" -> {
                 pregunta.put("tipo", "autorizacion");
@@ -312,6 +316,31 @@ public final class Principal {
     private String leer(String texto) {
         System.out.print(texto);
         return teclado.hasNextLine() ? teclado.nextLine().trim() : null;
+    }
+
+    /**
+     * Pide una hora y la convierte al formato que usa el sistema (AAAA-MM-DDTHH:MM:SSZ).
+     * Se puede escribir solo "01:20" o "01:20:33" (se asume el día del caso, 2041-06-14),
+     * o con fecha: "2026-12-02 20:15" / "2026-12-02T20:15:03Z".
+     */
+    private String leerHora(String texto) {
+        String t = leer(texto);
+        if (t == null) {
+            throw new IllegalArgumentException("No se escribió la hora.");
+        }
+        java.util.regex.Matcher m = FORMATO_HORA.matcher(t);
+        if (!m.matches()) {
+            throw new IllegalArgumentException("Hora no válida: '" + t + "'. Escribe, por ejemplo, 01:20 o 2026-12-02 20:15.");
+        }
+        String dia = m.group(1) != null ? m.group(1) : DIA_DEL_CASO;
+        String segundos = m.group(4) != null ? m.group(4) : "00";
+        try {
+            java.time.LocalDate.parse(dia);
+            java.time.LocalTime.parse(m.group(2) + ":" + m.group(3) + ":" + segundos);
+        } catch (java.time.DateTimeException e) {
+            throw new IllegalArgumentException("Fecha u hora imposible: '" + t + "'.");
+        }
+        return dia + "T" + m.group(2) + ":" + m.group(3) + ":" + segundos + "Z";
     }
 
     /** Comprueba que hay conexión y que existen las tablas de C4; si no, dice qué falta. */
