@@ -12,3 +12,6 @@ java/target/
 # Informes generados
 informes/
 /haskell/salida.json
+
+# Versiones de evidencia generadas por el sistema
+/evidencia-versiones/
