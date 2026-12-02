@@ -18,6 +18,8 @@ final class Rutas {
 
     static Path prolog() { return buscar("prolog"); }
 
+    static Path haskell() { return buscar("haskell"); }
+
     static Path datos() { return buscar("datos"); }
 
     /** Evidencia real producida por Haskell (ejemplo guardado en el repositorio). */

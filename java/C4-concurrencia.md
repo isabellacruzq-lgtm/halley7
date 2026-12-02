@@ -166,3 +166,21 @@ git commit -m "docs: documentar funcionamiento del componente C4"
 
 git push -u origin feature/concurrencia-java
 ```
+
+## 11. Actualizar la evidencia ejecutando Haskell
+
+`EjecutorHaskell` lanza el componente C1 (`runghc -isrc app/Main.hs --datos ../datos --salida <temporal>`) y
+`ActualizadorEvidencia` publica el resultado como versión nueva **solo si el contenido cambió**.
+
+```java
+EjecutorHaskell haskell = new EjecutorHaskell("runghc", Path.of("../haskell"), Path.of("../datos"), Duration.ofSeconds(120));
+ActualizadorEvidencia actualizador = new ActualizadorEvidencia(haskell, gestor);
+
+gestor.alPublicar(v -> alertas.reevaluar(v));      // evidencia nueva -> se reevalúan las consultas con alertas
+ActualizadorEvidencia.Resultado r = actualizador.actualizar();   // una vez
+actualizador.vigilar(Duration.ofMinutes(1));       // o cada minuto, en un hilo aparte
+```
+
+- Si Haskell falla (datos dañados, no instalado, tarda demasiado) **no se publica nada**: la versión actual sigue intacta y las consultas siguen funcionando.
+- Dos `actualizar()` a la vez se ponen en fila: nunca corren dos Haskell juntos ni se publica dos veces lo mismo.
+- Requiere `runghc` en el PATH. Pruebas: `ActualizadorEvidenciaTest` (Haskell real, sin MySQL).
