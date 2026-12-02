@@ -1,6 +1,7 @@
 -- | tarjetas.csv: fecha_hora,tarjeta,puerta,desde,hacia,resultado
 module Halley.Fuentes.Tarjetas
   ( analizarTarjeta
+  , usoDeTarjeta
   ) where
 
 import Data.Char (isAlphaNum)
@@ -13,13 +14,18 @@ import Halley.Tipos
 
 analizarTarjeta :: Contexto -> Registro -> Analisis
 analizarTarjeta ctx reg = case map recortar (dividir ',' (regCrudo reg)) of
-  [fh, tarjeta, puerta, de, hacia, resultado] ->
-    case parsearISO fh of
-      Nothing ->
-        soloProblemas [problema reg FormatoHora ("Fecha/hora inválida '" ++ fh ++ "'; no se puede ubicar en la línea de tiempo")]
-      Just instante -> conCampos instante tarjeta puerta de hacia resultado
+  [fh, tarjeta, puerta, de, hacia, resultado] -> usoDeTarjeta ctx reg fh tarjeta puerta de hacia resultado
   campos ->
     soloProblemas [problema reg Corrupto (describirCorrupto campos)]
+
+-- | Interpreta un uso de tarjeta que ya viene separado en campos.
+-- Lo usan tarjetas.csv y también la fuente en vivo (en-vivo.jsonl).
+usoDeTarjeta :: Contexto -> Registro -> String -> String -> String -> String -> String -> String -> Analisis
+usoDeTarjeta ctx reg fh tarjeta puerta de hacia resultado =
+  case parsearISO fh of
+    Nothing ->
+      soloProblemas [problema reg FormatoHora ("Fecha/hora inválida '" ++ fh ++ "'; no se puede ubicar en la línea de tiempo")]
+    Just instante -> conCampos instante tarjeta puerta de hacia resultado
   where
     est = ctxEstacion ctx
 

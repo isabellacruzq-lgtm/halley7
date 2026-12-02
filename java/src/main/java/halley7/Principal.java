@@ -13,8 +13,10 @@ import halley7.concurrencia.Investigador;
 import halley7.concurrencia.InvestigadorRepository;
 import halley7.concurrencia.Json;
 import halley7.concurrencia.MotorProlog;
+import halley7.concurrencia.RecepcionVivo;
 import halley7.concurrencia.ServicioAlertas;
 import halley7.concurrencia.ServicioConsultas;
+import halley7.concurrencia.SimuladorJulia;
 import halley7.concurrencia.VersionEvidencia;
 import halley7.config.Configuracion;
 import halley7.db.ConexionBD;
@@ -43,8 +45,10 @@ import java.util.concurrent.TimeUnit;
  *   2) ejecuta Haskell para tener la evidencia (versión 1, 2, ...)
  *   3) muestra el menú
  *
- * Qué NO hace todavía (falta integrarlo): recibir lecturas de Julia por HTTP (C3),
- * la custodia (C5) y los informes (C6). Esos módulos viven en sus carpetas.
+ * También recibe por HTTP (127.0.0.1:8080) las lecturas en vivo del simulador de Julia (C3):
+ * se guardan aparte, Haskell las integra y se publica una versión nueva de la evidencia.
+ *
+ * Qué NO hace todavía (falta integrarlo): la custodia (C5) y los informes (C6).
  */
 public final class Principal {
 
@@ -56,15 +60,20 @@ public final class Principal {
     private final ActualizadorEvidencia actualizador;
     private final GestorEvidencia gestor;
     private final Investigador investigador;
+    private final RecepcionVivo recepcion;
+    private final SimuladorJulia simulador;
 
     private Principal(Scanner teclado, ServicioConsultas consultas, ServicioAlertas alertas,
-                      ActualizadorEvidencia actualizador, GestorEvidencia gestor, Investigador investigador) {
+                      ActualizadorEvidencia actualizador, GestorEvidencia gestor, Investigador investigador,
+                      RecepcionVivo recepcion, SimuladorJulia simulador) {
         this.teclado = teclado;
         this.consultas = consultas;
         this.alertas = alertas;
         this.actualizador = actualizador;
         this.gestor = gestor;
         this.investigador = investigador;
+        this.recepcion = recepcion;
+        this.simulador = simulador;
     }
 
     public static void main(String[] args) {
@@ -95,8 +104,9 @@ public final class Principal {
         // Si la carpeta de versiones está vacía pero la base ya tiene versiones, se sigue la numeración de la base.
         GestorEvidencia gestor = new GestorEvidencia(raiz.resolve("evidencia-versiones"),
             repoConsultas.ultimaVersionRegistrada() + 1);
+        Path carpetaVivo = raiz.resolve("evidencia-vivo");
         EjecutorHaskell haskell = new EjecutorHaskell(config.obtener("haskell.comando", "runghc"),
-            raiz.resolve("haskell"), datos, Duration.ofSeconds(120));
+            raiz.resolve("haskell"), datos, Duration.ofSeconds(120), carpetaVivo.resolve("en-vivo.jsonl"));
         ActualizadorEvidencia actualizador = new ActualizadorEvidencia(haskell, gestor);
 
         System.out.print("Integrando la evidencia con Haskell... ");
@@ -110,6 +120,13 @@ public final class Principal {
              ServicioAlertas alertas = new ServicioAlertas(prolog, repoConsultas, new AlertaRepository(conexiones), 2)) {
             alertas.escuchar(gestor); // evidencia nueva -> se reevalúan las consultas con alertas
 
+            int puerto = Integer.parseInt(config.obtener("recepcion.puerto", "8080"));
+            RecepcionVivo recepcion = new RecepcionVivo(carpetaVivo.resolve("en-vivo.jsonl"), actualizador, puerto);
+            SimuladorJulia simulador = new SimuladorJulia(config.obtener("julia.comando", "julia"),
+                raiz.resolve("julia"), carpetaVivo.resolve("simulador.log"), puerto);
+            recepcion.iniciar();
+            System.out.println("Recibiendo lecturas en vivo en http://127.0.0.1:" + recepcion.puerto() + "/api/evidencia");
+
             Scanner teclado = new Scanner(System.in, StandardCharsets.UTF_8);
             System.out.print("Tu nombre de investigador: ");
             String quien = teclado.hasNextLine() ? teclado.nextLine().trim() : "";
@@ -118,7 +135,12 @@ public final class Principal {
             }
             Investigador inv = new InvestigadorRepository(conexiones).buscarOCrear(quien, AGENCIA_POR_DEFECTO);
 
-            new Principal(teclado, consultas, alertas, actualizador, gestor, inv).menu();
+            try {
+                new Principal(teclado, consultas, alertas, actualizador, gestor, inv, recepcion, simulador).menu();
+            } finally {
+                simulador.close();
+                recepcion.close();
+            }
         }
     }
 
@@ -133,6 +155,7 @@ public final class Principal {
             System.out.println("3. Ver mis alertas");
             System.out.println("4. Actualizar la evidencia (ejecuta Haskell)");
             System.out.println("5. Ver el estado del sistema");
+            System.out.println("6. Simulador de Julia: iniciar / detener");
             System.out.println("0. Salir");
             String opcion = leer("Elige una opción: ");
             if (opcion == null || opcion.equals("0")) {
@@ -146,9 +169,10 @@ public final class Principal {
                     case "3" -> verAlertas();
                     case "4" -> actualizarEvidencia();
                     case "5" -> verEstado();
+                    case "6" -> simuladorJulia();
                     default -> System.out.println("Opción no válida.");
                 }
-            } catch (SQLException | ConsultaException | RuntimeException | java.util.concurrent.ExecutionException
+            } catch (SQLException | IOException | ConsultaException | RuntimeException | java.util.concurrent.ExecutionException
                      | java.util.concurrent.TimeoutException e) {
                 // Un error en una opción no cierra el programa: se explica y vuelve al menú.
                 System.out.println("Algo salió mal: " + e.getMessage());
@@ -248,12 +272,26 @@ public final class Principal {
         }
     }
 
+    private void simuladorJulia() throws IOException {
+        if (simulador.activo()) {
+            simulador.detener();
+            System.out.println("Simulador detenido. Lo que alcanzó a enviar ya quedó guardado.");
+        } else {
+            simulador.iniciar(2);
+            System.out.println("Simulador iniciado: una lectura cada 2 segundos. Se ve en 'Ver el estado' y su registro está en "
+                + simulador.registro());
+            System.out.println("La primera vez Julia puede tardar en arrancar; si no llegan lecturas, revisa ese registro.");
+        }
+    }
+
     private void verEstado() {
         VersionEvidencia v = gestor.actual();
         System.out.println("Versión de evidencia actual: " + v.numero() + " (" + gestor.todas().size() + " en total)");
         System.out.println("Huella SHA-256: " + v.hashSha256());
         System.out.println("Investigador: " + investigador.nombre());
-        System.out.println("Pendiente de integrar: recepción en vivo de Julia (C3), custodia (C5) e informes (C6).");
+        System.out.println("Lecturas en vivo (" + recepcion.archivo().getFileName() + "): " + recepcion.resumen()
+            + (simulador.activo() ? " · simulador de Julia ACTIVO" : " · simulador de Julia detenido"));
+        System.out.println("Pendiente de integrar: custodia (C5) e informes (C6).");
     }
 
     private static void mostrar(Consulta c) {

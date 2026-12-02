@@ -30,8 +30,8 @@ module Halley.Tipos
 import Halley.Referencia (Estacion)
 import Halley.Tiempo (Fecha, Intervalo)
 
--- | Las seis fuentes de evidencia.
-data Fuente = Tarjetas | Radio | Energia | Presencia | Temperatura | Bitacora
+-- | Las seis fuentes de evidencia del caso, más las lecturas en vivo del simulador (EnVivo).
+data Fuente = Tarjetas | Radio | Energia | Presencia | Temperatura | Bitacora | EnVivo
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 codigoFuente :: Fuente -> String
@@ -42,6 +42,7 @@ codigoFuente f = case f of
   Presencia   -> "presencia"
   Temperatura -> "temperatura"
   Bitacora    -> "bitacora"
+  EnVivo      -> "en_vivo"
 
 archivoFuente :: Fuente -> String
 archivoFuente f = case f of
@@ -51,6 +52,7 @@ archivoFuente f = case f of
   Presencia   -> "presencia.csv"
   Temperatura -> "temperatura.csv"
   Bitacora    -> "bitacora.txt"
+  EnVivo      -> "en-vivo.jsonl"
 
 -- | Un registro tal como llegó: una línea de CSV, un mensaje de radio,
 -- una entrada de la bitácora o un elemento de "registros" en energia.json.

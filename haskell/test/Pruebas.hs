@@ -22,7 +22,7 @@ main :: IO ()
 main = do
   hSetEncoding stdout utf8
   archivos <- leerDatos "../datos"
-  let resultados = pruebasPuras ++ pruebasIntegracion archivos
+  let resultados = pruebasPuras ++ pruebasIntegracion archivos ++ pruebasEnVivo archivos
   mapM_ mostrar resultados
   let fallidas = [n | (n, False) <- resultados]
   putStrLn ""
@@ -136,10 +136,42 @@ pruebasIntegracion ar = case integrar ar of
           not (any (\e -> "doctora sigue" `isInfixOf` evDetalle e && "IV-07" `elem` evMenciona e) evs))
       ]
 
+-- ---------------------------------------------------------------------
+-- Lecturas en vivo (fuente EnVivo)
+-- ---------------------------------------------------------------------
+
+-- Seis lecturas: tres buenas, un módulo que no existe, un JSON roto y una copia exacta.
+lecturasVivo :: String
+lecturasVivo = unlines
+  [ "{\"id\":\"a1\",\"origen\":\"SIMULADA_EN_VIVO\",\"fecha_hora\":\"2026-12-02T20:15:03.123Z\",\"tipo\":\"tarjeta\",\"tarjeta\":\"IV-07\",\"puerta\":\"P4\",\"modulo\":\"LAB-B\",\"modulo_destino\":\"GEN\",\"resultado\":\"OK\"}"
+  , "{\"id\":\"a2\",\"origen\":\"SIMULADA_EN_VIVO\",\"fecha_hora\":\"2026-12-02T20:15:05.500Z\",\"tipo\":\"presencia\",\"modulo\":\"GEN\",\"valor\":3}"
+  , "{\"id\":\"a3\",\"origen\":\"SIMULADA_EN_VIVO\",\"fecha_hora\":\"2026-12-02T20:15:07.001Z\",\"tipo\":\"temperatura\",\"modulo\":\"ALM\",\"valor\":21.5,\"unidad\":\"C\"}"
+  , "{\"id\":\"a4\",\"origen\":\"SIMULADA_EN_VIVO\",\"fecha_hora\":\"2026-12-02T20:15:09.001Z\",\"tipo\":\"presencia\",\"modulo\":\"XXX\",\"valor\":2}"
+  , "esto no es json"
+  , "{\"id\":\"a1\",\"origen\":\"SIMULADA_EN_VIVO\",\"fecha_hora\":\"2026-12-02T20:15:03.123Z\",\"tipo\":\"tarjeta\",\"tarjeta\":\"IV-07\",\"puerta\":\"P4\",\"modulo\":\"LAB-B\",\"modulo_destino\":\"GEN\",\"resultado\":\"OK\"}"
+  ]
+
+pruebasEnVivo :: Archivos -> [(String, Bool)]
+pruebasEnVivo base =
+  case (integrar base, integrar base { arVivo = lecturasVivo }) of
+    (Right sin, Right con) ->
+      let evVivo = [e | e <- anEventos (resAnalisis con), fst (evOrigen e) == EnVivo]
+          probVivo = [p | p <- anProblemas (resAnalisis con), fst (prRegistro p) == EnVivo]
+          delCaso r = [e | e <- anEventos (resAnalisis r), fst (evOrigen e) /= EnVivo]
+      in [ ("sin lecturas en vivo no hay registros EnVivo", null [r | r <- resRegistros sin, regFuente r == EnVivo])
+         , ("las seis lecturas en vivo quedan como registros, sin tocar", length [r | r <- resRegistros con, regFuente r == EnVivo] == 6)
+         , ("las tres lecturas válidas son eventos", length evVivo == 3)
+         , ("la hora con milisegundos y Z se interpreta bien", any (\e -> formatearISO (desde (evIntervalo e)) == "2026-12-02T20:15:03Z") evVivo)
+         , ("la tarjeta en vivo se valida como la de tarjetas.csv (identidad confirmada)", any (\e -> evTipo e == UsoTarjeta && evPersona e == Just "IV-07" && evIdentidad e == Just Confirmada) evVivo)
+         , ("un módulo inexistente, un JSON roto y una copia exacta son problemas", length probVivo == 3 && map prMotivo probVivo == [Otro, Corrupto, Duplicado])
+         , ("las lecturas en vivo no cambian los eventos del caso", delCaso sin == delCaso con)
+         ]
+    _ -> [("la integración con y sin lecturas en vivo funciona", False)]
+
 leerDatos :: FilePath -> IO Archivos
 leerDatos dir =
   Archivos <$> l "personal.csv" <*> l "estacion.csv" <*> l "tarjetas.csv" <*> l "radio.txt"
-           <*> l "energia.json" <*> l "presencia.csv" <*> l "temperatura.csv" <*> l "bitacora.txt"
+           <*> l "energia.json" <*> l "presencia.csv" <*> l "temperatura.csv" <*> l "bitacora.txt" <*> pure ""
   where
     l nombre = do
       h <- openFile (dir ++ "/" ++ nombre) ReadMode

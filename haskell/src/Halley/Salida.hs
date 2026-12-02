@@ -55,7 +55,7 @@ resultadoAJson res = JObjeto
               , ("eventos", numero (length [e | e <- anEventos an, fst (evOrigen e) == fu]))
               , ("problemas", numero (length [p | p <- anProblemas an, fst (prRegistro p) == fu]))
               ]
-          | fu <- [minBound .. maxBound] ])
+          | fu <- [minBound .. maxBound], fu /= EnVivo || any ((== EnVivo) . regFuente) (resRegistros res) ])
       , ("por_motivo", JObjeto
           [ (codigoMotivo m, numero (length [p | p <- anProblemas an, prMotivo p == m]))
           | m <- [minBound .. maxBound] ])

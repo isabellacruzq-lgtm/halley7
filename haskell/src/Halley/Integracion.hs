@@ -16,6 +16,7 @@ import Halley.Fuentes.Bitacora
 import Halley.Json (campo, comoTexto, parsearJson)
 import Halley.Fuentes.Comun
 import Halley.Fuentes.Energia
+import Halley.Fuentes.EnVivo
 import Halley.Fuentes.Presencia
 import Halley.Fuentes.Radio
 import Halley.Fuentes.Tarjetas
@@ -26,7 +27,7 @@ import Halley.Tiempo
 import Halley.Tipos
 import Halley.Validacion (validarCruzado)
 
--- | El contenido (texto) de los ocho archivos.
+-- | El contenido (texto) de los ocho archivos y, si existe, el de las lecturas en vivo.
 data Archivos = Archivos
   { arPersonal    :: String
   , arEstacion    :: String
@@ -36,6 +37,7 @@ data Archivos = Archivos
   , arPresencia   :: String
   , arTemperatura :: String
   , arBitacora    :: String
+  , arVivo        :: String   -- ^ lecturas en vivo (JSON, una por línea); "" si no hay
   }
 
 data Resultado = Resultado
@@ -63,6 +65,7 @@ integrar ar = do
         , snd (registrosCsv Presencia (arPresencia ar))
         , snd (registrosCsv Temperatura (arTemperatura ar))
         , regBitacora
+        , registrosEnVivo (arVivo ar)
         ]
 
       -- Las copias exactas no se analizan, pero quedan registradas.
@@ -75,6 +78,7 @@ integrar ar = do
         Presencia   -> analizarPresencia ctx r
         Temperatura -> analizarTemperatura ctx r
         Bitacora    -> analizarBitacora ctx r
+        EnVivo      -> analizarEnVivo ctx r
 
       porRegistro = foldMap analizar unicos
       analisis = validarCruzado
