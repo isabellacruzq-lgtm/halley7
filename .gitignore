@@ -10,7 +10,7 @@ java/target/
 *.iml
 
 # Informes generados
-informes/
+/informes/
 /haskell/salida.json
 
 # Versiones de evidencia generadas por el sistema
