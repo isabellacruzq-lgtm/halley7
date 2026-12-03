@@ -32,8 +32,14 @@ public final class ServicioConsultas implements AutoCloseable {
     private final MotorConsultas motor;
     private final ConsultaRepository repositorio;
     private final ExecutorService pool;
+    private final CustodiaIntegrada custodia;
 
     public ServicioConsultas(GestorEvidencia gestor, MotorConsultas motor, ConsultaRepository repositorio, int hilos) {
+        this(gestor, motor, repositorio, hilos, null);
+    }
+
+    public ServicioConsultas(GestorEvidencia gestor, MotorConsultas motor, ConsultaRepository repositorio, int hilos, CustodiaIntegrada custodia) {
+        this.custodia = custodia;
         this.gestor = gestor;
         this.motor = motor;
         this.repositorio = repositorio;
@@ -64,8 +70,12 @@ public final class ServicioConsultas implements AutoCloseable {
         try {
             validarPregunta(pregunta);
             repositorio.marcarEnCurso(id);
-            RespuestaConsulta respuesta = motor.consultar(version, pregunta);
-            repositorio.marcarCompletada(id, respuesta);
+            if (custodia != null) {
+                custodia.completar(id, inv, version, pregunta);
+            } else {
+                RespuestaConsulta respuesta = motor.consultar(version, pregunta);
+                repositorio.marcarCompletada(id, respuesta);
+            }
         } catch (Exception | Error e) {
             // Cualquier fallo se guarda en ESTA consulta y no afecta a las demás.
             try {

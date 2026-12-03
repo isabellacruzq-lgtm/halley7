@@ -5,6 +5,8 @@ import halley7.concurrencia.Alerta;
 import halley7.concurrencia.AlertaRepository;
 import halley7.concurrencia.Conexiones;
 import halley7.concurrencia.Consulta;
+import halley7.concurrencia.CustodiaIntegrada;
+import halley7.informes.Informe;
 import halley7.concurrencia.ConsultaException;
 import halley7.concurrencia.ConsultaRepository;
 import halley7.concurrencia.EjecutorHaskell;
@@ -48,7 +50,7 @@ import java.util.concurrent.TimeUnit;
  * También recibe por HTTP (127.0.0.1:8080) las lecturas en vivo del simulador de Julia (C3):
  * se guardan aparte, Haskell las integra y se publica una versión nueva de la evidencia.
  *
- * Qué NO hace todavía (falta integrarlo): la custodia (C5) y los informes (C6).
+ * Incluye custodia (C5) e informes (C6) para consultas nuevas.
  */
 public final class Principal {
 
@@ -66,10 +68,12 @@ public final class Principal {
     private final Investigador investigador;
     private final RecepcionVivo recepcion;
     private final SimuladorJulia simulador;
+    private final CustodiaIntegrada custodia;
 
     private Principal(Scanner teclado, ServicioConsultas consultas, ServicioAlertas alertas,
                       ActualizadorEvidencia actualizador, GestorEvidencia gestor, Investigador investigador,
-                      RecepcionVivo recepcion, SimuladorJulia simulador) {
+                      RecepcionVivo recepcion, SimuladorJulia simulador, CustodiaIntegrada custodia) {
+        this.custodia = custodia;
         this.teclado = teclado;
         this.consultas = consultas;
         this.alertas = alertas;
@@ -120,7 +124,8 @@ public final class Principal {
         MotorProlog prolog = new MotorProlog(config.obtener("prolog.comando", "swipl"),
             raiz.resolve("prolog"), datos, Duration.ofSeconds(60), gestor);
 
-        try (ServicioConsultas consultas = new ServicioConsultas(gestor, prolog, repoConsultas, 4);
+        CustodiaIntegrada custodia = new CustodiaIntegrada(conexiones, raiz, config.obtener("prolog.comando", "swipl"));
+        try (ServicioConsultas consultas = new ServicioConsultas(gestor, prolog, repoConsultas, 4, custodia);
              ServicioAlertas alertas = new ServicioAlertas(prolog, repoConsultas, new AlertaRepository(conexiones), 2)) {
             alertas.escuchar(gestor); // evidencia nueva -> se reevalúan las consultas con alertas
 
@@ -140,7 +145,7 @@ public final class Principal {
             Investigador inv = new InvestigadorRepository(conexiones).buscarOCrear(quien, AGENCIA_POR_DEFECTO);
 
             try {
-                new Principal(teclado, consultas, alertas, actualizador, gestor, inv, recepcion, simulador).menu();
+                new Principal(teclado, consultas, alertas, actualizador, gestor, inv, recepcion, simulador, custodia).menu();
             } finally {
                 simulador.close();
                 recepcion.close();
@@ -160,6 +165,10 @@ public final class Principal {
             System.out.println("4. Actualizar la evidencia (ejecuta Haskell)");
             System.out.println("5. Ver el estado del sistema");
             System.out.println("6. Simulador de Julia: iniciar / detener");
+            System.out.println("7. Consultar cadena de custodia y verificar integridad");
+            System.out.println("8. Registrar corrección de evidencia");
+            System.out.println("9. Reconstruir consulta histórica");
+            System.out.println("10. Generar informe del caso");
             System.out.println("0. Salir");
             String opcion = leer("Elige una opción: ");
             if (opcion == null || opcion.equals("0")) {
@@ -174,6 +183,10 @@ public final class Principal {
                     case "4" -> actualizarEvidencia();
                     case "5" -> verEstado();
                     case "6" -> simuladorJulia();
+                    case "7" -> opcionCustodia(7);
+                    case "8" -> opcionCustodia(8);
+                    case "9" -> opcionCustodia(9);
+                    case "10" -> opcionCustodia(10);
                     default -> System.out.println("Opción no válida.");
                 }
             } catch (SQLException | IOException | ConsultaException | RuntimeException | java.util.concurrent.ExecutionException
@@ -295,7 +308,37 @@ public final class Principal {
         System.out.println("Investigador: " + investigador.nombre());
         System.out.println("Lecturas en vivo (" + recepcion.archivo().getFileName() + "): " + recepcion.resumen()
             + (simulador.activo() ? " · simulador de Julia ACTIVO" : " · simulador de Julia detenido"));
-        System.out.println("Pendiente de integrar: custodia (C5) e informes (C6).");
+        System.out.println("C5 y C6 disponibles en las opciones 7 a 10.");
+    }
+
+    private void opcionCustodia(int opcion) {
+        try {
+            if (opcion == 10) {
+                try (Connection c = ConexionBD.obtenerConexion()) {
+                    c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+                    c.setReadOnly(true); c.setAutoCommit(false);
+                    Path destino = buscarRaiz().resolve("informes").resolve("informe-" + java.util.UUID.randomUUID() + ".html");
+                    System.out.println("Informe: " + new Informe().generar(c, destino)); c.commit();
+                }
+                return;
+            }
+            long id = Long.parseLong(leer("Número de consulta C4: "));
+            String[] enlace = custodia.enlace(id, investigador.id());
+            var servicio = custodia.custodia();
+            if (opcion == 7) {
+                var original = servicio.consultar(enlace[1]);
+                System.out.println("Original íntegro: " + original.id() + " | " + original.autor() + " | " + original.fecha());
+                for (var r : servicio.correcciones(original.id())) System.out.println("Corrección íntegra: " + r.id() + " | " + r.autor() + " | " + r.motivo());
+            } else if (opcion == 8) {
+                Path archivo = Path.of(leer("Ruta del archivo corregido: "));
+                String motivo = leer("Motivo de la corrección: ");
+                System.out.println("Corrección archivada (no modifica Haskell): " + servicio.corregir(enlace[1], Files.readAllBytes(archivo), investigador.nombre(), motivo));
+            } else {
+                var r = servicio.reconstruir(enlace[0], custodia::repetir);
+                System.out.println("Respuesta idéntica byte a byte: " + r.identica());
+                System.out.println(new String(r.respuestaRecalculada(), StandardCharsets.UTF_8));
+            }
+        } catch (Exception e) { System.out.println("Error de custodia/informes: " + e.getMessage()); }
     }
 
     private static void mostrar(Consulta c) {
@@ -347,11 +390,12 @@ public final class Principal {
     private static void comprobarBaseDeDatos() {
         try (Connection c = ConexionBD.obtenerConexion(); Statement st = c.createStatement()) {
             st.executeQuery("SELECT 1 FROM c4_consulta LIMIT 1").close();
+            st.executeQuery("SELECT 1 FROM c5_enlace LIMIT 1").close();
         } catch (SQLException e) {
             String causa = e.getMessage();
             if (causa != null && (causa.contains("doesn't exist") || causa.contains("Unknown database"))) {
                 throw new IllegalStateException("Falta preparar la base de datos. En MySQL Workbench ejecuta, en este orden, "
-                    + "db/database.sql y db/c4_concurrencia.sql. (" + causa + ")", e);
+                    + "db/database.sql, db/c4_concurrencia.sql, custodia-java/sql/custodia.sql y db/c5_integracion.sql. (" + causa + ")", e);
             }
             throw new IllegalStateException("No pude conectar con MySQL. ¿Está encendido, y son correctos el usuario y la "
                 + "clave de config/config.properties? (" + causa + ")", e);
