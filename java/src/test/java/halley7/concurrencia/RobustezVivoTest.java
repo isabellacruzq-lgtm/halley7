@@ -45,7 +45,8 @@ class RobustezVivoTest {
         ActualizadorEvidencia act = new ActualizadorEvidencia(
             new EjecutorHaskell("runghc", Rutas.haskell(), Rutas.datos(), Duration.ofSeconds(120), vivo), gestor);
         act.actualizar();
-        try (RecepcionVivo r = new RecepcionVivo(vivo, act, 0); ExecutorService pool = Executors.newFixedThreadPool(16)) {
+        ExecutorService pool = Executors.newFixedThreadPool(16);
+        try (RecepcionVivo r = new RecepcionVivo(vivo, act, 0)) {
             r.iniciar();
             List<CompletableFuture<Integer>> envios = new ArrayList<>();
             // 200 envíos con solo 50 ids distintos: cada id llega 4 veces, a la vez.
@@ -70,6 +71,8 @@ class RobustezVivoTest {
             assertEquals(150, repetidas);
             assertEquals(50, Files.readAllLines(vivo).size(), "una línea por lectura, sin duplicar ni mezclar");
             assertTrue(r.esperarActualizaciones(180_000));
+        } finally {
+            pool.shutdownNow();
         }
         // 50 lecturas nuevas no producen 50 versiones: Haskell se ejecutó pocas veces.
         assertTrue(gestor.todas().size() < 25, "versiones: " + gestor.todas().size());
