@@ -1,0 +1,20 @@
+# Credenciales locales
+config/config.properties
+
+# Java / Maven
+java/target/
+
+# Editores
+.idea/
+.vscode/
+*.iml
+
+# Informes generados
+/informes/
+/haskell/salida.json
+
+# Versiones de evidencia generadas por el sistema
+/evidencia-versiones/
+
+# Lecturas en vivo recibidas del simulador de Julia
+/evidencia-vivo/

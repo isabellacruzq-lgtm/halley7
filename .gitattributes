@@ -1,0 +1,6 @@
+# Los archivos de evidencia se guardan byte a byte, sin convertir saltos de línea.
+# Así el hash de cada archivo es el mismo en Windows y en Linux.
+datos/** -text
+
+# Los .bat deben tener saltos de linea de Windows.
+*.bat text eol=crlf
