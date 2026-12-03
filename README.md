@@ -1,160 +1,196 @@
-# Halley-7 — Sistema forense de la estación
+# Calculadora web + Docker + Docker Hub + AWS EC2
 
-**Proyecto final de Paradigmas del Lenguaje · 2026-03**  
-Universidad Autónoma de Manizales  
-Docente: John Harold Morales Velez  
-Integrantes: Isabella Cruz Quintero - Ethan Jacobo Lopez M.
+Calculadora en HTML, CSS y JS puro (sin frameworks ni dependencias), con estilo skeuomórfico. Se sirve con el `httpd` de BusyBox y la imagen final pesa unos 5 MB.
 
-## 1. Descripción
-
-Halley-7 es un sistema forense que reúne la evidencia de una estación antártica para investigar la desaparición de Irene Valcárcel. Integra registros de diferentes fuentes, permite realizar consultas justificadas y busca conservar la trazabilidad de la evidencia y de las respuestas.
-
-## 2. Capacidades y distribución del trabajo
-
-| Capacidad | Tecnología | Responsable | Estado |
-|---|---|---|---|
-| C1. Integrar evidencia | Haskell | Ethan | Integrado |
-| C2. Responder a investigadores | Prolog | Isabella (implementación) | Integrado |
-| C3. Recibir la estación en vivo | Julia | Isabella | Simulador desarrollado; integración pendiente |
-| C4. Atender investigadores simultáneos | Java | Ethan | Integrado y probado |
-| C5. Custodiar evidencia | Java y MySQL | Isabella | Módulo desarrollado; integración pendiente |
-| C6. Producir informes | Java y MySQL | Isabella | Módulo desarrollado; integración pendiente |
-| Arranque y coordinación | Java y Batch | Equipo | Arranque inicial funcional |
-
-## 3. Arquitectura y paradigmas
-
-```mermaid
-flowchart TD
-    D[Ocho archivos del anexo A] --> H[Haskell · C1]
-    H -->|JSON| J[Java · coordinación y C4]
-    J -->|Pregunta y versión JSON| P[Prolog · C2]
-    P -->|Respuesta JSON| J
-    J -->|JDBC| M[(MySQL)]
-    U[Julia · C3] -. HTTP JSON pendiente .-> J
-    J -. Integración pendiente .-> C[Java · C5]
-    C --> M
-    M --> I[Java · C6]
-    J -. Menú pendiente .-> I
+```
+calculadora/
+├── index.html          # estructura
+├── style.css           # estilo skeuomórfico
+├── app.js              # lógica de la calculadora
+├── Dockerfile          # busybox + los 3 archivos
+└── docker-compose.yml  # para usar en AWS, descargando la imagen de Docker Hub
 ```
 
-- **Haskell:** el paradigma funcional facilita transformar, validar y normalizar registros mediante funciones y tipos, separando la lógica de los efectos de lectura y escritura.
-- **Prolog:** los hechos, reglas, unificación y búsqueda permiten razonar sobre ubicaciones, permisos y recorridos sin confundir la falta de evidencia con una afirmación falsa.
-- **Julia:** genera, valida, almacena temporalmente y transmite lecturas simuladas a una velocidad configurable.
-- **Java:** el paradigma orientado a objetos permite separar responsabilidades en clases e interfaces. Coordina procesos, consultas concurrentes, alertas, custodia e informes.
-- **MySQL:** conserva información estructurada y permite relacionar investigadores, consultas, versiones y evidencia mediante JDBC.
+Se usa con el mouse o con el teclado: números, `+ - * /`, `Enter` (=), `Esc` (borrar).
 
-Las líneas discontinuas del diagrama representan conexiones pendientes de completar o verificar en el sistema principal.
+---
 
-## 4. Requisitos
+## 1. Construir y probar en local
 
-- Windows 11, Git y Java JDK 17 o superior.
-- Apache Maven.
-- GHC con `runghc` disponible en PATH.
-- SWI-Prolog con `swipl` disponible en PATH.
-- Julia y las dependencias del proyecto Julia.
-- MySQL Server 8 y MySQL Workbench.
+```bash
+cd calculadora
 
-## 5. Instalación y ejecución
+# (opcional) sin Docker: abre index.html directamente en el navegador
 
-Clonar el repositorio y ubicarse en la rama de desarrollo:
+# construir la imagen
+docker build -t calculadora:local .
 
-```powershell
-git clone https://github.com/isabellacruzq-lgtm/halley7.git
-cd halley7
-git switch develop
+# ejecutar el contenedor
+docker run --rm -p 8080:8080 calculadora:local
+
+# abre en el navegador
+http://localhost:8080
 ```
 
-En MySQL Workbench ejecutar, en este orden, los scripts `db/database.sql`, `db/c4_concurrencia.sql` y `custodia-java/sql/custodia.sql`. Seleccionar el esquema `halley7` antes de ejecutar el último si es necesario. No eliminar una base existente para preparar el sistema.
+---
 
-Crear la configuración local:
+## 2. Subir la imagen a Docker Hub
 
-```powershell
-Copy-Item config/config.properties.example config/config.properties
-notepad config/config.properties
+1. Crea una cuenta gratis en <https://hub.docker.com> (tu **usuario** es lo que va en `TU_USUARIO`).
+2. Inicia sesión desde la terminal:
+
+   ```bash
+   docker login
+   ```
+
+3. Construye y sube la imagen.
+
+   **Importante:** un Mac con Apple Silicon (M1/M2/M3...) genera imágenes `arm64`, pero las instancias gratuitas `t2.micro`/`t3.micro` de AWS son `amd64` (x86_64). Si subes solo `arm64`, en AWS verás el error `exec format error`. Por eso se construye para las dos arquitecturas a la vez:
+
+   ```bash
+   docker buildx build \
+     --platform linux/amd64,linux/arm64 \
+     -t TU_USUARIO/calculadora:1.0 \
+     -t TU_USUARIO/calculadora:latest \
+     --push .
+   ```
+
+   Si aparece `Multi-platform build is not supported for the docker driver`, crea un builder compatible y repite el comando:
+
+   ```bash
+   docker buildx create --name multi --use
+   ```
+
+4. Verifica en <https://hub.docker.com/r/TU_USUARIO/calculadora>, en la pestaña **Tags**: deben aparecer `linux/amd64` y `linux/arm64`.
+
+> Alternativa sin buildx (solo una arquitectura): `docker build -t TU_USUARIO/calculadora:1.0 .` y luego `docker push TU_USUARIO/calculadora:1.0`. En un Mac M1+ añade `--platform linux/amd64` al build.
+
+---
+
+## 3. Crear la instancia gratuita en AWS (EC2)
+
+1. Entra a la consola de AWS → **EC2** → **Launch instance**.
+2. Configura:
+   - **Name:** `calculadora`
+   - **AMI:** *Ubuntu Server 24.04 LTS* (marcada como *Free tier eligible*)
+   - **Instance type:** `t2.micro` o `t3.micro` (la que diga *Free tier eligible* en tu región)
+   - **Key pair:** *Create new key pair* → tipo RSA, formato `.pem` → se descarga `calculadora.pem`. Guárdalo, no se puede volver a descargar.
+   - **Network settings** → *Edit* / marca:
+     - ✅ *Allow SSH traffic from* → **My IP**
+     - ✅ *Allow HTTP traffic from the internet* (puerto 80)
+   - **Storage:** deja los 8 GB por defecto (el free tier cubre hasta 30 GB).
+3. **Launch instance**. Cuando el estado sea *Running*, copia la **Public IPv4 address**.
+
+---
+
+## 4. Conectarse e instalar Docker en la instancia
+
+Desde tu computador:
+
+```bash
+chmod 400 ~/Downloads/calculadora.pem
+ssh -i ~/Downloads/calculadora.pem ubuntu@IP_PUBLICA
 ```
 
-Configurar `bd.host`, `bd.puerto`, `bd.nombre`, `bd.usuario` y `bd.clave` con los datos locales. No publicar contraseñas ni el archivo de configuración real.
+(También puedes usar el botón **Connect → EC2 Instance Connect** de la consola, desde el navegador.)
 
-Desde la raíz del repositorio, iniciar el sistema con:
+Ya dentro de la instancia:
 
-```powershell
-.\iniciar.bat
+```bash
+sudo apt update
+sudo apt install -y docker.io docker-compose-v2
+sudo systemctl enable --now docker
+sudo usermod -aG docker ubuntu   # para usar docker sin sudo
+exit                             # sal y vuelve a entrar para que aplique el grupo
 ```
 
-El script comprueba Java, Maven, SWI-Prolog y Haskell, y arranca el programa principal. Java comprueba MySQL, ejecuta Haskell y presenta el menú de investigadores. **En el estado actual este comando inicia C1, C2 y C4; el arranque integrado de C3, C5 y C6 todavía está pendiente.**
+Vuelve a conectarte y verifica:
 
-## 6. Uso del sistema
+```bash
+docker --version
+docker compose version
+```
 
-Ingresar el nombre del investigador. El menú actual permite hacer consultas, revisar el historial, ver alertas, actualizar la evidencia, consultar el estado del sistema y salir.
+---
 
-Ejemplo de consulta de ubicación: seleccionar opción 1 y tipo 1, ingresar `IV-07`, `2041-06-14T01:20:33Z` y `GEN`. El resultado comprobado es `VERDADERO`, con cuatro registros citados. Los identificadores deben escribirse en mayúsculas.
+## 5. Levantar la calculadora con Docker Compose desde Docker Hub
 
-## 7. Comunicación y persistencia
+En la instancia, crea una carpeta y el `docker-compose.yml` (cambia `TU_USUARIO`):
 
-Java ejecuta Haskell y Prolog mediante procesos. Haskell genera un JSON con registros, línea de tiempo, problemas y alias. Java conserva versiones de ese JSON y envía a Prolog la pregunta junto con la ruta de la versión y los datos de referencia. Prolog devuelve estado (`verdadero`, `falso` o `desconocido`), justificación, evidencia y datos.
+```bash
+mkdir ~/calculadora && cd ~/calculadora
 
-Julia utiliza HTTP y JSON; conserva lecturas pendientes hasta recibir confirmación. El receptor Java y la publicación de estas lecturas en las versiones consultables están pendientes de integración.
+cat > docker-compose.yml <<'EOF'
+services:
+  calculadora:
+    image: TU_USUARIO/calculadora:1.0
+    container_name: calculadora
+    ports:
+      - "80:8080"
+    restart: unless-stopped
+EOF
+```
 
-MySQL contiene las entidades del caso y las tablas adicionales `c4_version_evidencia`, `c4_consulta`, `c4_alerta`, `c5_evidencia`, `c5_version` y `c5_consulta`. C5 utiliza SHA-256 y registra correcciones por separado. C6 consulta las tablas de C5 para generar informes HTML. Falta conectar la persistencia de C4 con C5 y verificar la reconstrucción histórica completa con el motor real.
+No hace falta copiar el código fuente: Compose descarga la imagen ya construida de Docker Hub.
 
-## 8. Fuentes de evidencia
+```bash
+docker compose up -d      # descarga la imagen y arranca el contenedor
+docker compose ps         # ver estado
+docker compose logs -f    # ver logs (Ctrl+C para salir)
+```
 
-| Archivo | Contenido |
+Prueba desde la misma instancia:
+
+```bash
+curl http://localhost
+```
+
+Y desde tu navegador:
+
+```
+http://IP_PUBLICA
+```
+
+`restart: unless-stopped` hace que el contenedor vuelva a arrancar solo si la instancia se reinicia.
+
+> Si la imagen es **privada** en Docker Hub, ejecuta `docker login` en la instancia antes de `docker compose up`.
+
+---
+
+## 6. Publicar una nueva versión
+
+En tu computador, tras cambiar el código:
+
+```bash
+docker buildx build --platform linux/amd64,linux/arm64 \
+  -t TU_USUARIO/calculadora:1.1 -t TU_USUARIO/calculadora:latest --push .
+```
+
+En la instancia, cambia `1.0` por `1.1` en `docker-compose.yml` y:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+---
+
+## 7. Apagar todo (para no generar cobros)
+
+```bash
+docker compose down   # en la instancia
+```
+
+En la consola de EC2: **Instance state → Stop** (pausa) o **Terminate** (borra la instancia). El free tier tiene un límite de horas y la IP pública también consume crédito, así que termina la instancia cuando acabes el laboratorio y revisa **Billing** en la consola.
+
+---
+
+## Problemas comunes
+
+| Síntoma | Causa / solución |
 |---|---|
-| tarjetas.csv | Usos de tarjetas |
-| radio.txt | Transcripciones de radio |
-| energia.json | Consumo y cortes eléctricos |
-| presencia.csv | Conteo de personas |
-| temperatura.csv | Lecturas de temperatura |
-| bitacora.txt | Bitácora del jefe |
-| personal.csv | Personas y permisos |
-| estacion.csv | Puertas y conexiones |
-
-Se conservan registros problemáticos y sus motivos, en lugar de descartarlos silenciosamente. Se distinguen duplicados, contradicciones, registros inválidos e identidades inciertas. Los tiempos se manejan en UTC. La ausencia de registros durante un apagón no demuestra que nadie haya pasado por una puerta.
-
-## 9. Pruebas
-
-Desde la raíz:
-
-```powershell
-cd java
-mvn test
-cd ..
-```
-
-Resultado comprobado el 2 de diciembre de 2026: 46 pruebas, 0 fallos, 0 errores y 0 omitidas. Se verificaron concurrencia, versiones, integración con Prolog, ejecución de Haskell y conexión JDBC. También se comprobó el inicio del menú, historial, actualización sin cambios y cierre normal.
-
-Las pruebas de integración completa de los seis componentes y de recepción en vivo quedan pendientes. Cada módulo tiene sus propias instrucciones de ejecución y pruebas.
-
-## 10. Organización del repositorio
-
-```text
-halley7/
-├── config/          Configuración de conexión
-├── datos/           Archivos del anexo A
-├── db/              Esquema y scripts SQL
-├── haskell/         C1
-├── prolog/          C2
-├── julia/           C3
-├── java/            Coordinación y C4
-├── custodia-java/   C5
-├── informes-java/   C6
-├── iniciar.bat      Script de arranque
-└── README.md
-```
-
-Se utiliza GitFlow con ramas `main`, `develop` y ramas `feature/` por componente. Los cambios se integran después de comprobar su funcionamiento.
-
-## 11. Decisiones técnicas
-
-| Decisión | Alternativa descartada | Justificación y comprobación |
-|---|---|---|
-| Coordinar desde Java | Ejecutar cada lenguaje manualmente | El launcher ya ejecuta Haskell y permite consultar Prolog desde el menú. |
-| Versiones inmutables | Sobrescribir el JSON de evidencia | Las pruebas de C4 verifican que una consulta conserva su versión y que no se crean duplicados. |
-| Usar JSON | Intercambiar resultados como texto libre | Permite conservar campos de respuesta y evidencia de manera estructurada. |
-
-Esta sección resume decisiones técnicas; la bitácora fechada completa, con alternativas y pruebas, se presenta en el informe escrito según la guía.
-
-## 12. Uso de inteligencia artificial
-
-Se utilizó Claude como herramienta de apoyo para consultar dudas, organizar y revisar código, preparar ejemplos y orientar las pruebas. En particular, se empleó IA como apoyo en la preparación y revisión del script de arranque `iniciar.bat`. También se recibió apoyo en el desarrollo y documentación de otros componentes. 
+| `exec format error` en AWS | Subiste solo la imagen `arm64`. Usa `buildx` con `--platform linux/amd64,linux/arm64`. |
+| El navegador no carga `http://IP` | El Security Group no tiene el puerto 80 abierto, o usaste `https://` en vez de `http://`. |
+| `permission denied ... docker.sock` | No cerraste sesión después de `usermod -aG docker ubuntu`. |
+| `pull access denied` | `TU_USUARIO` mal escrito o imagen privada sin `docker login`. |
+| `Permission denied (publickey)` al hacer SSH | Usuario incorrecto (en Ubuntu es `ubuntu`) o falta `chmod 400` al `.pem`. |
